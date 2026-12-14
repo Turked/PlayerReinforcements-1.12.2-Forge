@@ -14,9 +14,9 @@ apply plugin: 'net.minecraftforge.gradle'
 apply plugin: 'eclipse'
 apply plugin: 'maven-publish'
 
-version = '1.0.2'
+version = '1.0.3'
 group = 'com.playerreinforcements'
-archivesBaseName = 'playerreinforcements'
+archivesBaseName = 'PlayerReinforcements'
 sourceCompatibility = targetCompatibility = '1.8'
 tasks.withType(JavaCompile) {
     options.encoding = 'UTF-8'
@@ -49,10 +49,10 @@ def generatedResourcesDir = file("$buildDir/generated/resources")
 def translations = [
     'playerreinforcements.gui.synchronizing': 'Waiting for server...',
     'playerreinforcements.gui.cooldown': 'Respawn in %s',
-    'playerreinforcements.gui.ready': 'Ready to respawn',
-    'playerreinforcements.gui.teammates': 'Choose player to spawn on',
-    'playerreinforcements.gui.no_teammates': 'No living teammates',
-    'playerreinforcements.gui.group_wait': 'Respawning together',
+    'playerreinforcements.gui.spawnpoint': 'Spawnpoint',
+    'playerreinforcements.gui.world_spawn': 'World Spawn',
+    'playerreinforcements.gui.colony': 'World Colony',
+    'playerreinforcements.gui.ready': 'Ready to Respawn',
     'playerreinforcements.gui.requesting': 'Respawning...',
     'playerreinforcements.gui.leave': 'Leave Game',
     'playerreinforcements.gui.show_games': 'Minigames',
@@ -63,6 +63,8 @@ def translations = [
     'playerreinforcements.gui.dimension.other': 'Dimension %s',
     'playerreinforcements.error.target': 'That player is no longer available.',
     'playerreinforcements.error.location': 'There is no safe space near that player.',
+    'playerreinforcements.error.spawnpoint': 'Your spawnpoint is no longer available.',
+    'playerreinforcements.error.colony': 'The World Colony is unavailable or has no safe space.',
     'playerreinforcements.minigame.flappy': 'Flappy Cart',
     'playerreinforcements.minigame.tetris': 'Tetris',
     'playerreinforcements.minigame.score': 'Score: %s',

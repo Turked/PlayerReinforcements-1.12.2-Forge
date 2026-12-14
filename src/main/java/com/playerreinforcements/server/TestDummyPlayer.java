@@ -4,7 +4,9 @@ import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import net.minecraft.advancements.PlayerAdvancements;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityCreature;
 import net.minecraft.entity.SharedMonsterAttributes;
@@ -18,7 +20,9 @@ import net.minecraft.pathfinding.PathNavigateGround;
 import net.minecraft.item.crafting.IRecipe;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.management.PlayerInteractionManager;
+import net.minecraft.server.management.PlayerList;
 import net.minecraft.stats.StatBase;
+import net.minecraft.stats.StatisticsManagerServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
@@ -31,7 +35,7 @@ import net.minecraftforge.fml.relauncher.ReflectionHelper;
 public final class TestDummyPlayer extends EntityPlayerMP {
     private static final int PATH_UPDATE_TICKS = 10;
 
-    enum Behavior {
+    public enum Behavior {
         STILL("Dummy_Still"), FOLLOW("Dummy_Follow"), RUNNER("Dummy_Runner");
 
         final String playerName;
@@ -52,9 +56,13 @@ public final class TestDummyPlayer extends EntityPlayerMP {
     private boolean sleepWithPlayers;
 
     TestDummyPlayer(MinecraftServer server, WorldServer world, Behavior behavior, UUID owner) {
-        super(server, world, new GameProfile(UUID.nameUUIDFromBytes(
+        this(server, world, behavior, owner, new GameProfile(UUID.nameUUIDFromBytes(
                 ("playerreinforcements:test_dummy:" + behavior.name()).getBytes(StandardCharsets.UTF_8)),
-                behavior.playerName), new PlayerInteractionManager(world));
+                behavior.playerName));
+    }
+
+    TestDummyPlayer(MinecraftServer server, WorldServer world, Behavior behavior, UUID owner, GameProfile profile) {
+        super(server, world, profile, new PlayerInteractionManager(world));
         this.behavior = behavior;
         this.owner = owner;
         new DummyConnection(server, this);
@@ -76,6 +84,22 @@ public final class TestDummyPlayer extends EntityPlayerMP {
         path = null;
         destination = null;
         nextPath = nextDestination = 0;
+    }
+
+    UUID owner() {
+        return owner;
+    }
+
+    void releaseProfile() {
+        getAdvancements().dispose();
+        // PlayerList caches these when constructing an EntityPlayerMP, even without a real login.
+        PlayerList players = mcServer.getPlayerList();
+        Map<UUID, StatisticsManagerServer> stats = ReflectionHelper.getPrivateValue(
+                PlayerList.class, players, "playerStatFiles", "field_148547_k");
+        Map<UUID, PlayerAdvancements> advancements = ReflectionHelper.getPrivateValue(
+                PlayerList.class, players, "advancements", "field_192055_p");
+        stats.remove(getUniqueID(), getStatFile());
+        advancements.remove(getUniqueID(), getAdvancements());
     }
 
     void setOwner(UUID owner) {

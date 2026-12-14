@@ -12,6 +12,61 @@ import static org.junit.Assert.*;
 
 public final class ReinforcementsDataTest {
     @Test
+    public void grantsAreImmediateDirectionalAndPersistIndependently() {
+        UUID a = new UUID(41L, 1L);
+        UUID b = new UUID(41L, 2L);
+        ReinforcementsData original = new ReinforcementsData();
+        original.whitelist.add(a, new RespawnWhitelist.Grant(b, "B", false));
+        assertEquals(RespawnWhitelist.PlayerTarget.WHITELISTED, original.whitelist.respawnTarget(b, a, true));
+        assertEquals(RespawnWhitelist.PlayerTarget.UNAVAILABLE, original.whitelist.respawnTarget(a, b, true));
+        assertEquals(RespawnWhitelist.PlayerTarget.PUBLIC_PLAYER, original.whitelist.respawnTarget(a, b, false));
+        original.whitelist.add(b, new RespawnWhitelist.Grant(a, "A", false));
+        original.whitelist.remove(a, b);
+
+        ReinforcementsData reloaded = new ReinforcementsData();
+        reloaded.readFromNBT(original.writeToNBT(new NBTTagCompound()));
+        assertEquals(RespawnWhitelist.PlayerTarget.UNAVAILABLE, reloaded.whitelist.respawnTarget(b, a, true));
+        assertEquals(RespawnWhitelist.PlayerTarget.WHITELISTED, reloaded.whitelist.respawnTarget(a, b, true));
+    }
+
+    @Test
+    public void oldPendingInvitationsDoNotBecomePermissionsAndDummyGrantsAreStrictlyOneWay() {
+        UUID a = new UUID(42L, 1L);
+        UUID b = new UUID(42L, 2L);
+        UUID dummy = new UUID(42L, 3L);
+        NBTTagCompound pending = new NBTTagCompound();
+        pending.setUniqueId("Host", a);
+        pending.setUniqueId("Guest", b);
+        pending.setBoolean("Accepted", false);
+        NBTTagList oldList = new NBTTagList();
+        oldList.appendTag(pending);
+        NBTTagCompound oldSave = new NBTTagCompound();
+        oldSave.setTag("RespawnWhitelist", oldList);
+        ReinforcementsData data = new ReinforcementsData();
+        data.readFromNBT(oldSave);
+        assertTrue(data.whitelist.grants(a).isEmpty());
+        data.whitelist.add(a, new RespawnWhitelist.Grant(dummy, "Dummy", true));
+        assertEquals(RespawnWhitelist.PlayerTarget.WHITELISTED, data.whitelist.respawnTarget(dummy, a, true));
+        assertEquals(RespawnWhitelist.PlayerTarget.UNAVAILABLE, data.whitelist.respawnTarget(a, dummy, true));
+        data.readFromNBT(data.writeToNBT(new NBTTagCompound()));
+        assertTrue(data.whitelist.grants(a).isEmpty());
+    }
+
+    @Test
+    public void onlyReadySingleDestinationsCanBeSelectedAtDeath() {
+        UUID id = new UUID(43L, 1L);
+        com.playerreinforcements.network.StatusMessage.Teammate publicPlayer =
+                new com.playerreinforcements.network.StatusMessage.Teammate(id, "Public", 0);
+        com.playerreinforcements.network.StatusMessage.Teammate whitelisted =
+                new com.playerreinforcements.network.StatusMessage.Teammate(id, "Allowed", 0, true);
+        assertNotNull(ReinforcementManager.initialDestination(false, false, java.util.Collections.emptyList()));
+        assertTrue(ReinforcementManager.initialDestination(false, true, java.util.Collections.emptyList()).colony);
+        assertNull(ReinforcementManager.initialDestination(true, true, java.util.Collections.emptyList()));
+        assertNull(ReinforcementManager.initialDestination(false, false, java.util.Collections.singletonList(publicPlayer)));
+        assertEquals(id, ReinforcementManager.initialDestination(false, false, java.util.Collections.singletonList(whitelisted)).target);
+    }
+
+    @Test
     public void firstJoinIsRecordedOnceAndSurvivesCompressedReload() throws Exception {
         UUID first = new UUID(11L, 12L);
         UUID newcomer = new UUID(13L, 14L);

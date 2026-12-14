@@ -1,61 +1,89 @@
-Player Reinforcements 1.0.2
+Player Reinforcements 1.0.3
 Minecraft 1.12.2 / Forge 14.23.5.2860 / RLCraft 2.9.3
 
 Install
 -------
 Build with Java 8 using gradlew.bat build. Install the resulting
-build/libs/playerreinforcements-1.0.2.jar in the mods folder on the server
+build/libs/PlayerReinforcements-1.0.3.jar in the mods folder on the server
 and on every client. This mod adds a networked death screen and is required
-on both sides. Update the server and every client to the same version.
+on both sides. Replace any earlier copy of the JAR on the server and every
+client together.
 Keep the RLCraft modpack's existing mods and configuration.
 
-Default behavior
-----------------
-All online, non-spectator players form one group. Normal death processing,
-item drops, and Forge clone/respawn hooks still run.
+Whitelist
+---------
+Open Whitelist from the Game Menu. Add an online player or test dummy to
+allow them to respawn on you immediately. The trashcan beside a name revokes
+only that permission. Tab completes a name and Enter adds it. Escape
+returns to the Game Menu. The list scrolls when it has more than five rows.
+Player permissions are saved with the world. Grants made to test dummies
+expire when the dummy disappears.
 
-On a player's first join, group mode places them safely beside an existing
-living real player. The first player uses the normal world spawn. Returning
-players keep their saved location. Existing world player files are recognized.
+  /PlayerReinforcements Whitelist List
+  /PlayerReinforcements Whitelist Add <player>
+  /PlayerReinforcements Whitelist Remove <player>
 
-After you die, a usable personal spawnpoint sends you there immediately.
-Beds, waystones, and command-set spawnpoints follow Forge/RLCraft's normal
-respawn rules. If your personal spawnpoint becomes unusable and the game
-would use world spawn, teammate respawning becomes available again.
+Respawning
+----------
+The death screen lists living players you can use as respawn targets. Below
+the list, Spawnpoint and World Colony appear side by side.
 
-If the game would use world spawn and a teammate is alive, wait two minutes
-(2400 server ticks), then click their name on the death screen to respawn
-nearby. The server checks the cooldown and the teammate's current state.
+  Spawnpoint uses a valid personal spawn immediately. Beds, waystones,
+  and command-set spawnpoints follow the normal Forge/RLCraft rules.
+  World Colony uses the shared flag from PlayerSettlements as soon as a
+  World Settlement exists. This destination is instant.
+  Players who have whitelisted you are available immediately.
+  Other living players are available after two minutes (2400 server
+  ticks) when you have no usable personal spawnpoint.
+  World Spawn is the fallback when you have no usable personal spawnpoint
+  and there are no living player targets or active World Colony.
+
+A sole ready destination is used automatically at death. Once the
+selection screen opens, choose a destination manually, even when the
+countdown expires or the number of available destinations changes.
+
+Player respawns can cross dimensions. The server checks the
+target's current eligibility and looks for a safe nearby location. Normal
+death processing, item drops, and Forge clone/respawn hooks still run.
+
 The screen uses Minecraft's font, buttons, death-screen gradient, and GUI
-scaling. Scroll long teammate lists with the scrollbar, mouse wheel,
-Up/Down, Page Up/Page Down, or Home/End. Press Escape to open the Game Menu
-while the countdown keeps running. Escape or Back to Game returns to the
-respawn screen while you are still waiting.
-Teammate dimensions are hidden by default. Every teammate button includes
-their skin's face and hat icon, with a default Steve/Alex face while loading.
+scaling. Scroll the selected player list with the scrollbar, mouse wheel,
+Up/Down, Page Up/Page Down, or Home/End. Press Escape to open the Game Menu.
+The countdown continues while the menu is open. Operators can press / on
+the death screen to clear their own countdown. Chat input stays closed
+while waiting to respawn. Player dimensions are hidden by default.
 
-Test dummies are disabled by default. Set testDummies=true to spawn three named
-survival player actors near the first player. Dummy_Still stays put,
-Dummy_Follow follows that player, and Dummy_Runner runs toward random
-destinations. They use normal collisions,
-can take damage, and hostile mobs can target them as players. They count as
-living teammates and can be selected as respawn targets, so solo players can
-test the two-minute countdown and teammate respawning. There are three per
-server; they do not join the real connection list or persist as saved players.
-Dead dummies stay dead until the group wipes; then all three return beside the
-group's normal respawn destination. Set testDummies=false for normal solo play.
+Operator commands
+-----------------
+  /PlayerReinforcements dummy <runner|still|follow>
+  /PlayerReinforcements skipTime [player]
+  /PlayerReinforcements colony set
+  /PlayerReinforcements colony clear
 
-If no teammates are alive, players who would use world spawn skip the
-cooldown and respawn together. One player's normal Forge/RLCraft world-spawn
-fallback sets the shared destination, including RLCraft's random respawn
-radius. Anyone with a usable personal spawnpoint respawns there. Respawning
-near a teammate can take you to their dimension.
+Spawn a dummy while alive. Runner wanders, still stays put, and follow
+follows the player who spawned it. Manual dummies work with testDummies=false.
+You can add a dummy to your whitelist. This grants access to the dummy only.
+Without a personal spawnpoint, a living dummy still appears as a public
+target. Manual dummies disappear on death, owner logout, dimension
+unload, or server shutdown. Up to 8 manual dummies per player and 32 per
+server can be active.
+
+The testDummies setting still spawns the automatic trio in the default
+group. After a default-group wipe, it can return near the first player from
+that group who uses their normal spawn or the World Spawn fallback.
+
+skipTime clears the current public-player respawn cooldown. Use it without
+an argument for yourself, or specify a player from the server console.
+
+PlayerSettlements supplies its live World Settlement flag automatically.
+When no World Settlement is active, operators can stand at a location and
+run colony set to save a manual fallback. The mod looks for safe ground near
+the flag or saved location. Run colony clear to clear the manual fallback.
 
 Waiting state and cooldown deadlines are saved in the overworld's data.
 Disconnecting does not clear the state or restart the cooldown. Time
 continues while the server/world ticks and pauses while the server is off.
-Offline players are not counted as living teammates and do not delay an
-online group's respawn; they can rejoin the group after reconnecting.
+Offline players become eligible targets after reconnecting if they are alive.
 
 Configuration
 -------------
@@ -64,7 +92,6 @@ config/playerreinforcements.cfg is created on first launch:
   enableSpectate = false
   enableStratagems = false
   enableRespawnTimer = true
-  enableRespawningOnSpawnpoint = false
   showTeammateDimensions = false
   testDummies = false
   enableDeathMinigames = true
@@ -73,19 +100,16 @@ config/playerreinforcements.cfg is created on first launch:
   respawnCooldown = 2
   respawnCooldownUnit = MINUTES
 
-Usable personal spawnpoints take effect automatically. The
-enableRespawningOnSpawnpoint entry is reserved for a death-screen button.
-
-Set showTeammateDimensions=true on the server to display teammate
+Set showTeammateDimensions=true on the server to display respawn target
 dimensions before spawning. This option supports both true and false;
 the server controls the display for every client. When false, the server
-also leaves teammate dimensions out of the status packets.
+also leaves respawn target dimensions out of the status packets.
 
 Test dummies and minigames support both true and false. With
 enableDeathMinigames=true, click Minigames beside Open to LAN in the Game Menu
 or on the death screen while waiting. The world keeps ticking while the
 minigames screen is open, including in single-player. On the death screen,
-the timer and teammate list stay visible even at Minecraft's minimum GUI
+the timer and player list stay visible even at Minecraft's minimum GUI
 size. Choose Flappy Cart or Tetris using the tabs, and use Restart (R) to
 start again. Press Space after a loss to restart the same game. Flappy Cart
 starts on the first flap. Press Space, W, or Up,
@@ -93,7 +117,7 @@ or click the playfield to flap. Each obstacle passed earns one point. In
 Tetris use A/D or Left/Right to move, W, Space, or Up to rotate, S or Down
 to drop faster, and Enter to drop immediately. Each completed line earns
 10 points. Click a game to focus its keyboard controls. Page Up/Page Down
-always scrolls the teammate list.
+always scrolls the selected respawn list.
 
 Flappy Cart plays Cat and Tetris plays Blocks through the Music slider.
 The soundtrack stops when the game ends or you leave the panel. Minecraft
@@ -106,14 +130,13 @@ Set minigameReducesRespawnTimer=true to remove 10 seconds (200 server ticks)
 per point earned on the death screen. The server simulates the games and
 awards points.
 Restarting or switching games does not award old points again. Reductions
-only affect your own remaining timer and never bypass selecting a living teammate.
+only affect your own remaining public-player cooldown.
 
 Changing any unsupported setting stops loading with:
   error - not implemented yet: <setting>
 
-Spectating, stratagems/pods, custom groups, alternate respawn modes,
-spawnpoint buttons, alternate timer settings, and hardcore worlds are
-not implemented. There are no controls for these features in the UI.
+Spectating, stratagems/pods, alternate respawn modes, alternate timer
+settings, and hardcore worlds are unsupported.
 Configuration changes take effect after restarting Minecraft/the server.
 
 Development
@@ -133,10 +156,11 @@ The generateResources DataGen task creates mcmod.info, pack.mcmeta, and
 English localization from build.gradle. Edit those generation sources
 and regenerate; do not manually edit generated resources. No textures,
 item models, or recipes need to be shipped with the mod. The games use
-Minecraft's minecart and ore sprites, and teammate icons use player skins.
+Minecraft's minecart and ore sprites, and player icons use player skins.
 
 Before using a world, verify on a separate RLCraft 2.9.3 test world with
-at least two clients: one-player death, complete group wipe, simultaneous
-deaths, target logout/death, reconnect during cooldown, server restart,
-valid/broken beds or waystones, and cross-dimension regrouping. Also check
-that normal item drops and RLCraft's health/death systems behave normally.
+at least two clients. Check directional grants, removal, and persistence.
+Verify solo and simultaneous deaths, target logout or death, reconnecting
+mid-countdown, and selecting a destination after the countdown expires.
+Also check valid and broken spawnpoints, test dummies, World Colony,
+cross-dimension respawns, item drops, and health and death systems.

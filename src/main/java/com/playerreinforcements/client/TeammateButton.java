@@ -16,13 +16,16 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 @SideOnly(Side.CLIENT)
 final class TeammateButton extends GuiButton {
     final UUID playerId;
+    final boolean namedTeammate;
     private final int listTop;
     private final int listBottom;
     private final String dimension;
 
-    TeammateButton(int id, int x, int width, String label, UUID playerId, int listTop, int listBottom, String dimension) {
+    TeammateButton(int id, int x, int width, String label, UUID playerId, boolean namedTeammate,
+                   int listTop, int listBottom, String dimension) {
         super(id, x, listTop, width, 20, label);
         this.playerId = playerId;
+        this.namedTeammate = namedTeammate;
         this.listTop = listTop;
         this.listBottom = listBottom;
         this.dimension = dimension;

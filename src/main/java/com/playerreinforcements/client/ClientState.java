@@ -16,6 +16,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 public final class ClientState {
     private static StatusMessage status = new StatusMessage();
     private static boolean serverActive;
+    private static boolean hadRespawnCountdown;
     private static long clientTicks;
     private static long receivedTick;
     private static int revision;
@@ -35,6 +36,7 @@ public final class ClientState {
             if (minigamesOpen && (!message.deathMinigamesEnabled || message.waiting != minigamesWhileWaiting)) {
                 clearMinigames();
             }
+            hadRespawnCountdown = message.waiting && (hadRespawnCountdown || message.remainingTicks > 0);
             status = message;
             serverActive = true;
             receivedTick = clientTicks;
@@ -105,7 +107,7 @@ public final class ClientState {
         clientTicks++;
         Minecraft mc = Minecraft.getMinecraft();
         if (serverActive && !status.waiting && mc.player != null && mc.player.getHealth() > 0.0F
-                && (mc.currentScreen instanceof ReinforcementDeathScreen
+                && (mc.currentScreen instanceof GuiGameOver || mc.currentScreen instanceof ReinforcementDeathScreen
                     || mc.currentScreen instanceof ReinforcementDeathScreen.LeaveConfirmation)) {
             mc.displayGuiScreen(null);
         }
@@ -114,12 +116,17 @@ public final class ClientState {
     public static void reset() {
         status = new StatusMessage();
         serverActive = false;
+        hadRespawnCountdown = false;
         clientTicks = 0;
         receivedTick = 0;
         revision++;
         clearMinigames();
         highScores[0] = new MinigameScoresMessage();
         highScores[1] = new MinigameScoresMessage();
+    }
+
+    static boolean hadRespawnCountdown() {
+        return hadRespawnCountdown;
     }
 
     public static boolean isServerActive() {

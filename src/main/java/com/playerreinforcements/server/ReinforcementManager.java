@@ -3,10 +3,14 @@ package com.playerreinforcements.server;
 import com.playerreinforcements.PlayerReinforcements;
 import com.playerreinforcements.config.ReinforcementsConfig;
 import com.playerreinforcements.network.StatusMessage;
+import com.playerreinforcements.network.WhitelistRequestMessage.Action;
+import com.playerreinforcements.network.WhitelistStateMessage;
+import com.playerreinforcements.server.RespawnWhitelist.PlayerTarget;
 import com.playerreinforcements.network.MinigameStateMessage;
 import com.playerreinforcements.network.MinigameScoresMessage;
 import com.playerreinforcements.minigame.MinigameSession;
 import com.mojang.authlib.properties.Property;
+import net.minecraft.command.CommandException;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.nbt.NBTTagCompound;
@@ -15,6 +19,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.WorldServer;
+import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
@@ -26,6 +31,7 @@ import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -36,6 +42,7 @@ public final class ReinforcementManager {
     public static final ReinforcementManager INSTANCE = new ReinforcementManager();
     private MinecraftServer server;
     private ReinforcementsData saved;
+    private PlayerSettlementsCompat settlements;
     private final TestDummyManager dummies = TestDummyManager.INSTANCE;
     private final Set<UUID> reconnectingDeadPlayers = new HashSet<>();
     private final Map<UUID, MinigamePlayer> minigames = new HashMap<>();
@@ -45,6 +52,7 @@ public final class ReinforcementManager {
     public void start(MinecraftServer server) {
         this.server = server;
         this.saved = null;
+        this.settlements = PlayerSettlementsCompat.connectIfLoaded();
         minigames.clear();
         reconnectingDeadPlayers.clear();
         dummies.start(server);
@@ -59,6 +67,7 @@ public final class ReinforcementManager {
         reconnectingDeadPlayers.clear();
         server = null;
         saved = null;
+        settlements = null;
     }
 
     private ReinforcementsData data() {
@@ -94,6 +103,7 @@ public final class ReinforcementManager {
         minigames.remove(player.getUniqueID());
         boolean firstJoin = !(player instanceof FakePlayer) && !dummies.isDummy(player)
                 && data().markJoined(player.getUniqueID());
+        if (data().whitelist.updateName(player.getUniqueID(), player.getName())) data().markDirty();
         if (isWaiting(player.getUniqueID())) {
             // A reconnect must not revive someone or restart the persisted cooldown.
             player.setHealth(0.0F);
@@ -127,47 +137,33 @@ public final class ReinforcementManager {
     public void onTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END || server == null || server.getWorld(0) == null) return;
         dummies.tick();
-        // Recreating a player replaces their entry in the server's player list.
-        List<EntityPlayerMP> players = new ArrayList<>(server.getPlayerList().getPlayers());
-        boolean wipe = players.stream().noneMatch(this::living) && dummies.members().stream().noneMatch(this::living);
-        List<EntityPlayerMP> waiting = Collections.emptyList();
-        EntityPlayerMP firstPersonalRespawn = null;
         boolean changed = false;
-        boolean refresh = now() % 20 == 0;
-        for (EntityPlayerMP player : players) {
+        List<EntityPlayerMP> newlyDead = new ArrayList<>();
+        for (EntityPlayerMP player : server.getPlayerList().getPlayers()) {
             if (!member(player)) continue;
-            UUID id = player.getUniqueID();
-            boolean alreadyWaiting = isWaiting(id);
-            boolean reconnecting = reconnectingDeadPlayers.remove(id);
-            changed |= reconnecting;
+            changed |= reconnectingDeadPlayers.remove(player.getUniqueID());
             // Observe accepted deaths after every LivingDeathEvent subscriber has run.
-            // Check persisted waits too, since a spawnpoint may have become usable again.
-            if (player.getHealth() <= 0.0F && !player.queuedEndExit
-                    && (!alreadyWaiting || reconnecting || refresh || wipe)) {
-                if (hasPersonalSpawn(player)) {
-                    EntityPlayerMP fresh = respawnNormally(player);
-                    if (firstPersonalRespawn == null) firstPersonalRespawn = fresh;
-                    changed = true;
-                    continue;
-                }
-                changed |= rememberDeath(player);
-            }
-            if (isWaiting(id)) {
-                if (waiting.isEmpty()) waiting = new ArrayList<>();
-                waiting.add(player);
+            if (player.getHealth() <= 0.0F && !player.queuedEndExit && !isWaiting(player.getUniqueID())) {
+                if (rememberDeath(player)) newlyDead.add(player);
             }
         }
         reconnectingDeadPlayers.clear();
-        if (wipe) {
-            // A wipe bypasses cooldowns for players who need the world-spawn fallback.
-            if (!waiting.isEmpty()) {
-                respawnGroup(waiting);
-            } else if (firstPersonalRespawn != null) {
-                dummies.resetAfterWipe(firstPersonalRespawn);
-            }
+        // Take every initial decision before respawning anyone from this tick's deaths.
+        Map<EntityPlayerMP, InitialDestination> initialDestinations = new LinkedHashMap<>();
+        for (EntityPlayerMP player : newlyDead) {
+            boolean personal = hasPersonalSpawn(player);
+            InitialDestination destination = initialDestination(personal, availableColony() != null, livingRoster(player, personal));
+            if (destination != null) initialDestinations.put(player, destination);
         }
+        initialDestinations.forEach((player, destination) -> respawn(player, destination.target, destination.colony, false));
         tickMinigames();
-        if (changed || refresh) broadcastWaiting();
+        if (changed || !newlyDead.isEmpty() || now() % 20 == 0) {
+            data().whitelist.pruneDummies(id -> {
+                EntityPlayerMP dummy = dummies.find(id);
+                return dummy != null && living(dummy);
+            });
+            broadcastWaiting();
+        }
     }
 
     public void sendStatus(EntityPlayerMP player) {
@@ -175,66 +171,103 @@ public final class ReinforcementManager {
     }
 
     private void sendStatus(EntityPlayerMP player, String error) {
-        sendStatus(player, error, null);
-    }
-
-    private void sendStatus(EntityPlayerMP player, String error, List<StatusMessage.Teammate> sharedRoster) {
         if (server == null || player.connection == null || !player.connection.netManager.isChannelOpen()
                 || reconnectingDeadPlayers.contains(player.getUniqueID())) return;
-        if (!isWaiting(player.getUniqueID())) {
-            PlayerReinforcements.NETWORK.sendTo(new StatusMessage(false, 0, false, Collections.emptyList(), error,
-                    ReinforcementsConfig.showTeammateDimensions(), ReinforcementsConfig.enableDeathMinigames(),
-                    ReinforcementsConfig.minigameReducesRespawnTimer()), player);
-            return;
-        }
-        List<StatusMessage.Teammate> teammates = sharedRoster == null ? livingRoster() : sharedRoster;
-        boolean wipe = teammates.isEmpty();
-        long remaining = wipe ? 0 : data().queue.remaining(player.getUniqueID(), now());
-        PlayerReinforcements.NETWORK.sendTo(new StatusMessage(true, (int) Math.min(Integer.MAX_VALUE, remaining),
-                wipe, teammates, error, ReinforcementsConfig.showTeammateDimensions(),
-                ReinforcementsConfig.enableDeathMinigames(), ReinforcementsConfig.minigameReducesRespawnTimer()), player);
+        boolean waiting = isWaiting(player.getUniqueID());
+        boolean personal = waiting && hasPersonalSpawn(player);
+        boolean colony = waiting && availableColony() != null;
+        List<StatusMessage.Teammate> roster = waiting ? livingRoster(player, personal) : Collections.emptyList();
+        boolean publicPlayers = roster.stream().anyMatch(target -> !target.namedTeammate);
+        long remaining = publicPlayers ? data().queue.remaining(player.getUniqueID(), now()) : 0;
+        PlayerReinforcements.NETWORK.sendTo(new StatusMessage(waiting, (int) Math.min(Integer.MAX_VALUE, remaining),
+                waiting && roster.isEmpty(), roster, error, ReinforcementsConfig.showTeammateDimensions(),
+                ReinforcementsConfig.enableDeathMinigames(), ReinforcementsConfig.minigameReducesRespawnTimer(),
+                personal, colony), player);
     }
 
-    private List<StatusMessage.Teammate> livingRoster() {
+    private PlayerTarget playerTarget(EntityPlayerMP player, EntityPlayerMP target, boolean personal) {
+        if (!member(player) || target == null || player == target || !living(target)) return PlayerTarget.UNAVAILABLE;
+        return data().whitelist.respawnTarget(player.getUniqueID(), target.getUniqueID(), personal);
+    }
+
+    private List<StatusMessage.Teammate> livingRoster(EntityPlayerMP player, boolean personal) {
         List<StatusMessage.Teammate> roster = new ArrayList<>();
-        addLivingTeammates(server.getPlayerList().getPlayers(), roster);
-        addLivingTeammates(dummies.members(), roster);
+        addLivingPlayers(player, server.getPlayerList().getPlayers(), roster, personal);
+        addLivingPlayers(player, dummies.members(), roster, personal);
         return roster;
     }
 
-    private void addLivingTeammates(List<EntityPlayerMP> candidates, List<StatusMessage.Teammate> roster) {
+    private void addLivingPlayers(EntityPlayerMP player, List<EntityPlayerMP> candidates,
+                                  List<StatusMessage.Teammate> roster, boolean personal) {
         for (EntityPlayerMP candidate : candidates) {
-            if (living(candidate)) {
-                roster.add(new StatusMessage.Teammate(candidate.getUniqueID(), candidate.getName(), candidate.dimension));
+            PlayerTarget type = playerTarget(player, candidate, personal);
+            if (type != PlayerTarget.UNAVAILABLE) {
+                roster.add(new StatusMessage.Teammate(candidate.getUniqueID(), candidate.getName(),
+                        candidate.dimension, type == PlayerTarget.WHITELISTED));
             }
         }
     }
 
     private void broadcastWaiting() {
-        List<StatusMessage.Teammate> roster = null;
-        for (EntityPlayerMP player : new ArrayList<>(server.getPlayerList().getPlayers())) {
-            if (!isWaiting(player.getUniqueID())) continue;
-            if (roster == null) roster = livingRoster();
-            sendStatus(player, "", roster);
+        for (EntityPlayerMP player : server.getPlayerList().getPlayers()) {
+            if (isWaiting(player.getUniqueID())) sendStatus(player);
         }
     }
 
-    public void requestRespawn(EntityPlayerMP player, UUID targetId) {
-        if (server == null || server.getPlayerList().getPlayerByUUID(player.getUniqueID()) != player
-                || player.connection.player != player || !isWaiting(player.getUniqueID())) return;
-        if (hasPersonalSpawn(player)) {
-            respawnNormally(player);
-            broadcastWaiting();
+    static InitialDestination initialDestination(boolean personal, boolean colony, List<StatusMessage.Teammate> roster) {
+        int choices = roster.size() + (personal ? 1 : 0) + (colony ? 1 : 0);
+        if (choices > 1) return null;
+        if (roster.isEmpty()) return new InitialDestination(null, colony); // Includes the normal world fallback.
+        StatusMessage.Teammate onlyPlayer = roster.get(0);
+        return onlyPlayer.namedTeammate ? new InitialDestination(onlyPlayer.id, false) : null;
+    }
+
+    static final class InitialDestination {
+        final UUID target;
+        final boolean colony;
+
+        InitialDestination(UUID target, boolean colony) {
+            this.target = target;
+            this.colony = colony;
+        }
+    }
+
+    public void requestRespawn(EntityPlayerMP player, UUID targetId, boolean colony) {
+        respawn(player, targetId, colony, true);
+    }
+
+    private void respawn(EntityPlayerMP player, UUID targetId, boolean colony, boolean refreshOthers) {
+        if (!isConnectedPlayer(player) || player.queuedEndExit || !isWaiting(player.getUniqueID())) return;
+        player.markPlayerActive();
+        if (colony) {
+            respawnAtColony(player, refreshOthers);
             return;
         }
-        if (data().queue.remaining(player.getUniqueID(), now()) > 0) {
-            sendStatus(player);
+        if (targetId == null) {
+            boolean personal = hasPersonalSpawn(player);
+            boolean hasPlayerTargets = !livingRoster(player, personal).isEmpty();
+            // An initial fallback was decided before any other player from this tick was revived.
+            if (refreshOthers && hasPlayerTargets && !personal) {
+                sendStatus(player, "playerreinforcements.error.spawnpoint");
+                return;
+            }
+            boolean resetDummies = ReinforcementsConfig.testDummies() && member(player)
+                    && !hasPlayerTargets;
+            EntityPlayerMP fresh = respawnNormally(player);
+            if (resetDummies) dummies.resetAfterWipe(fresh);
+            if (refreshOthers) broadcastWaiting();
             return;
         }
-        EntityPlayerMP target = targetId == null ? null : server.getPlayerList().getPlayerByUUID(targetId);
-        if (target == null && targetId != null) target = dummies.find(targetId);
-        if (target == null || target == player || !living(target)) {
+        EntityPlayerMP target = server.getPlayerList().getPlayerByUUID(targetId);
+        if (target == null) target = dummies.find(targetId);
+        PlayerTarget type = playerTarget(player, target, hasPersonalSpawn(player));
+        if (type == PlayerTarget.UNAVAILABLE) {
             sendStatus(player, "playerreinforcements.error.target");
+            return;
+        }
+        if (data().queue.remaining(player.getUniqueID(), now()) > 0
+                && type == PlayerTarget.PUBLIC_PLAYER) {
+            sendStatus(player);
             return;
         }
         Optional<Vec3d> location = RespawnLocation.near(player, target);
@@ -245,7 +278,7 @@ public final class ReinforcementManager {
         EntityPlayerMP fresh = recreate(player);
         place(fresh, target, location.get());
         finish(fresh);
-        broadcastWaiting();
+        if (refreshOthers) broadcastWaiting();
     }
 
     private boolean hasPersonalSpawn(EntityPlayerMP player) {
@@ -258,9 +291,79 @@ public final class ReinforcementManager {
         }
         if (world == null) world = server.getWorld(0);
         int dimension = world.provider.getDimension();
-        BlockPos spawnpoint = player.getBedLocation(dimension);
-        return spawnpoint != null
-                && EntityPlayer.getBedSpawnLocation(world, spawnpoint, player.isSpawnForced(dimension)) != null;
+        BlockPos spawn = player.getBedLocation(dimension);
+        return spawn != null && EntityPlayer.getBedSpawnLocation(world, spawn, player.isSpawnForced(dimension)) != null;
+    }
+
+    private WorldColony availableColony() {
+        WorldColony colony = null;
+        if (settlements != null) {
+            try {
+                colony = settlements.findColony(server.getWorld(0));
+            } catch (ReflectiveOperationException | LinkageError e) {
+                PlayerReinforcements.LOGGER.warn("Could not read the PlayerSettlements World Settlement.", e);
+                settlements = null;
+            }
+        }
+        if (colony == null) colony = data().colony;
+        return colony != null && DimensionManager.isDimensionRegistered(colony.dimension) ? colony : null;
+    }
+
+    private void respawnAtColony(EntityPlayerMP player, boolean refreshOthers) {
+        WorldColony colony = availableColony();
+        if (colony == null) {
+            sendStatus(player, "playerreinforcements.error.colony");
+            return;
+        }
+        Optional<Vec3d> location = colony.resolve(server.getWorld(colony.dimension), player);
+        if (!location.isPresent()) {
+            sendStatus(player, "playerreinforcements.error.colony");
+            return;
+        }
+        EntityPlayerMP fresh = recreate(player);
+        place(fresh, colony.dimension, fresh.rotationYaw, location.get());
+        finish(fresh);
+        if (refreshOthers) broadcastWaiting();
+    }
+
+    void setColony(EntityPlayerMP player) throws CommandException {
+        if (!isConnectedPlayer(player) || !living(player)) throw new CommandException("Stand at the colony while alive.");
+        WorldColony colony = new WorldColony(player.dimension, player.getPosition());
+        if (!colony.resolve(player.getServerWorld(), player).isPresent()) {
+            throw new CommandException("Stand near a safe place to respawn before setting the World Colony.");
+        }
+        data().setColony(colony);
+        broadcastWaiting();
+    }
+
+    void clearColony() {
+        data().setColony(null);
+        broadcastWaiting();
+    }
+
+    TestDummyPlayer spawnDummy(EntityPlayerMP player, TestDummyPlayer.Behavior behavior) throws CommandException {
+        if (!isConnectedPlayer(player) || !living(player)) throw new CommandException("Only a living player can spawn a dummy.");
+        TestDummyPlayer dummy = dummies.spawnManual(player, behavior);
+        if (dummy == null) throw new CommandException("Dummy could not spawn. Check for nearby open space or live test dummies.");
+        broadcastWaiting();
+        return dummy;
+    }
+
+    public void requestSkipTime(EntityPlayerMP player) {
+        if (ReinforcementsCommand.canUseOperatorCommands(player)) clearRespawnTimer(player);
+    }
+
+    void skipTime(EntityPlayerMP player) throws CommandException {
+        if (!clearRespawnTimer(player)) throw new CommandException("That player has no active respawn timer.");
+    }
+
+    private boolean clearRespawnTimer(EntityPlayerMP player) {
+        if (!isConnectedPlayer(player) || !data().queue.reduce(player.getUniqueID(), Long.MAX_VALUE, now())) {
+            return false;
+        }
+        data().markDirty();
+        sendStatus(player);
+        return true;
     }
 
     private EntityPlayerMP respawnNormally(EntityPlayerMP dead) {
@@ -277,12 +380,16 @@ public final class ReinforcementManager {
     }
 
     private void place(EntityPlayerMP fresh, EntityPlayerMP anchor, Vec3d location) {
-        if (fresh.dimension != anchor.dimension) {
+        place(fresh, anchor.dimension, anchor.rotationYaw, location);
+    }
+
+    private void place(EntityPlayerMP fresh, int dimension, float yaw, Vec3d location) {
+        if (fresh.dimension != dimension) {
             // A placement teleporter preserves dimension-change synchronization without creating portals.
-            server.getPlayerList().transferPlayerToDimension(fresh, anchor.dimension,
-                    (world, entity, yaw) -> entity.setLocationAndAngles(location.x, location.y, location.z, anchor.rotationYaw, 0.0F));
+            server.getPlayerList().transferPlayerToDimension(fresh, dimension,
+                    (world, entity, ignored) -> entity.setLocationAndAngles(location.x, location.y, location.z, yaw, 0.0F));
         }
-        fresh.connection.setPlayerLocation(location.x, location.y, location.z, anchor.rotationYaw, 0.0F);
+        fresh.connection.setPlayerLocation(location.x, location.y, location.z, yaw, 0.0F);
         fresh.motionX = fresh.motionY = fresh.motionZ = 0.0D;
         fresh.fallDistance = 0.0F;
     }
@@ -297,22 +404,46 @@ public final class ReinforcementManager {
         sendStatus(fresh);
     }
 
-    private void respawnGroup(List<EntityPlayerMP> waiting) {
-        // One normal world-spawn fallback chooses the shared destination.
-        EntityPlayerMP anchor = respawnNormally(waiting.get(0));
-        for (int i = 1; i < waiting.size(); i++) {
-            EntityPlayerMP dead = waiting.get(i);
-            Optional<Vec3d> location = RespawnLocation.near(dead, anchor);
-            if (!location.isPresent()) {
-                sendStatus(dead, "playerreinforcements.error.location");
-                continue;
-            }
-            EntityPlayerMP fresh = recreate(dead);
-            place(fresh, anchor, location.get());
-            finish(fresh);
+    WhitelistStateMessage whitelistState(EntityPlayerMP player, boolean clearInput) {
+        UUID id = player.getUniqueID();
+        WhitelistStateMessage message = new WhitelistStateMessage(clearInput);
+        for (RespawnWhitelist.Grant grant : data().whitelist.grants(id).values()) {
+            boolean online = server.getPlayerList().getPlayerByUUID(grant.guest) != null || dummies.find(grant.guest) != null;
+            message.grants.add(new WhitelistStateMessage.Entry(grant.guest, grant.name, online));
         }
-        dummies.resetAfterWipe(anchor);
+        List<EntityPlayerMP> candidates = new ArrayList<>(server.getPlayerList().getPlayers());
+        candidates.addAll(dummies.members());
+        for (EntityPlayerMP candidate : candidates) {
+            if (candidate != player && !(candidate instanceof FakePlayer)
+                    && (!dummies.isDummy(candidate) || living(candidate))
+                    && !data().whitelist.grants(id).containsKey(candidate.getUniqueID())) {
+                message.candidates.add(candidate.getName());
+            }
+        }
+        message.candidates.sort(String.CASE_INSENSITIVE_ORDER);
+        return message;
+    }
+
+    String performWhitelistAction(EntityPlayerMP player, Action action, String argument) throws CommandException {
+        if (!isConnectedPlayer(player) || player instanceof FakePlayer) throw new CommandException("Player unavailable.");
+        if (action == Action.LIST) return "";
+        player.markPlayerActive();
+        String feedback = WhitelistActions.apply(data().whitelist, server.getPlayerList(), dummies, player, action, argument);
+        data().markDirty();
         broadcastWaiting();
+        return feedback;
+    }
+
+    public void requestWhitelistAction(EntityPlayerMP player, Action action, String argument) {
+        if (!isConnectedPlayer(player)) return;
+        boolean clearInput = false;
+        try {
+            performWhitelistAction(player, action, argument);
+            clearInput = action == Action.ADD;
+        } catch (CommandException ignored) {
+            // Refresh the rows and keep the typed name available to correct.
+        }
+        PlayerReinforcements.NETWORK.sendTo(whitelistState(player, clearInput), player);
     }
 
     private boolean canPlayMinigames(EntityPlayerMP player, boolean waiting) {

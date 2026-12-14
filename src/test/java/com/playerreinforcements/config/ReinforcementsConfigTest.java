@@ -89,20 +89,34 @@ public class ReinforcementsConfigTest {
 
     @Test
     public void documentedDefaultsAreSupported() {
-        ReinforcementsConfig.validate(false, false, true, false, "GROUP_RESPAWN", 2, "MINUTES");
+        ReinforcementsConfig.validate(false, false, true, "GROUP_RESPAWN", 2, "MINUTES");
     }
 
     @Test
     public void everyNonDefaultOptionReportsNotImplemented() {
-        reject(() -> ReinforcementsConfig.validate(true, false, true, false, "GROUP_RESPAWN", 2, "MINUTES"), "enableSpectate");
-        reject(() -> ReinforcementsConfig.validate(false, true, true, false, "GROUP_RESPAWN", 2, "MINUTES"), "enableStratagems");
-        reject(() -> ReinforcementsConfig.validate(false, false, false, false, "GROUP_RESPAWN", 2, "MINUTES"), "enableRespawnTimer");
-        reject(() -> ReinforcementsConfig.validate(false, false, true, true, "GROUP_RESPAWN", 2, "MINUTES"), "enableRespawningOnSpawnpoint");
-        reject(() -> ReinforcementsConfig.validate(false, false, true, false, "SPAWN_ON_PLAYER", 2, "MINUTES"), "respawnMode");
-        reject(() -> ReinforcementsConfig.validate(false, false, true, false, "UNKNOWN", 2, "MINUTES"), "respawnMode");
-        reject(() -> ReinforcementsConfig.validate(false, false, true, false, "GROUP_RESPAWN", 0, "MINUTES"), "respawnCooldown");
-        reject(() -> ReinforcementsConfig.validate(false, false, true, false, "GROUP_RESPAWN", 120, "SECONDS"), "respawnCooldown");
-        reject(() -> ReinforcementsConfig.validate(false, false, true, false, "GROUP_RESPAWN", 2, "TICKS"), "respawnCooldownUnit");
+        reject(() -> ReinforcementsConfig.validate(true, false, true, "GROUP_RESPAWN", 2, "MINUTES"), "enableSpectate");
+        reject(() -> ReinforcementsConfig.validate(false, true, true, "GROUP_RESPAWN", 2, "MINUTES"), "enableStratagems");
+        reject(() -> ReinforcementsConfig.validate(false, false, false, "GROUP_RESPAWN", 2, "MINUTES"), "enableRespawnTimer");
+        reject(() -> ReinforcementsConfig.validate(false, false, true, "SPAWN_ON_PLAYER", 2, "MINUTES"), "respawnMode");
+        reject(() -> ReinforcementsConfig.validate(false, false, true, "UNKNOWN", 2, "MINUTES"), "respawnMode");
+        reject(() -> ReinforcementsConfig.validate(false, false, true, "GROUP_RESPAWN", 0, "MINUTES"), "respawnCooldown");
+        reject(() -> ReinforcementsConfig.validate(false, false, true, "GROUP_RESPAWN", 120, "SECONDS"), "respawnCooldown");
+        reject(() -> ReinforcementsConfig.validate(false, false, true, "GROUP_RESPAWN", 2, "TICKS"), "respawnCooldownUnit");
+    }
+
+    @Test
+    public void removesTheFormerlyReservedSpawnpointOptionFromExistingConfigurations() throws Exception {
+        File file = new File(temporary.newFolder(), "playerreinforcements.cfg");
+        Configuration existing = new Configuration(file);
+        existing.get("general", "enableRespawningOnSpawnpoint", false);
+        existing.save();
+
+        ReinforcementsConfig.load(file);
+
+        Configuration updated = new Configuration(file);
+        updated.load();
+        assertFalse(updated.hasKey("general", "enableRespawningOnSpawnpoint"));
+        assertTrue(updated.getBoolean("enableRespawnTimer", "general", false, ""));
     }
 
     private void reject(Runnable action, String setting) {

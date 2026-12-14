@@ -3,6 +3,7 @@ package com.playerreinforcements.client;
 import com.playerreinforcements.PlayerReinforcements;
 import com.playerreinforcements.minigame.MinigameSession;
 import com.playerreinforcements.network.RequestRespawnMessage;
+import com.playerreinforcements.network.RequestSkipTimeMessage;
 import com.playerreinforcements.network.RequestStatusMessage;
 import com.playerreinforcements.network.StatusMessage;
 import com.playerreinforcements.network.MinigameInputMessage;
@@ -38,7 +39,13 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 public final class ReinforcementDeathScreen extends GuiScreen {
     private static final int LEAVE = 1;
     private static final int MINIGAMES = 2;
-    private static final int FIRST_TEAMMATE = 100;
+    private static final int SPAWN = 3;
+    private static final int COLONY = 4;
+    private static final int WORLD_SPAWN = 5;
+    private static final int DESTINATION_HEIGHT = 20;
+    private static final int DESTINATION_GAP = 4;
+    private static final int BUTTON_GAP = 6;
+    private static final int FIRST_TARGET = 100;
     private static final int SCROLLBAR_WIDTH = 9;
     private static final int SCROLLBAR_GAP = 4;
     private int ticksOpen;
@@ -54,7 +61,10 @@ public final class ReinforcementDeathScreen extends GuiScreen {
     private int titleY;
     private int listTop;
     private int listBottom;
-    private int actionY;
+    private int listContentHeight;
+    private int errorY;
+    private int headingY;
+    private boolean countdownHeading;
     private boolean requestPending;
     private boolean gamesOpen;
     private boolean dispatchingClick;
@@ -134,10 +144,8 @@ public final class ReinforcementDeathScreen extends GuiScreen {
             panelLeft = (width - panelWidth) / 2;
         }
         titleY = Math.max(12, Math.min(30, height / 10));
-        listTop = titleY + 88;
         int leaveY = height - 28;
-        actionY = leaveY;
-        listBottom = actionY - (status.error.isEmpty() ? 8 : 32);
+
         rowHeight = status.showTeammateDimensions ? 32 : 24;
         countdownSeconds = -1;
         deathLines = deathMessage == null ? Collections.emptyList()
@@ -145,27 +153,56 @@ public final class ReinforcementDeathScreen extends GuiScreen {
         errorLines = status.error.isEmpty() ? Collections.emptyList()
                 : fontRenderer.listFormattedStringToWidth(errorText(status.error), panelWidth);
 
+        List<StatusMessage.Teammate> targets = status.teammates;
+        headingY = titleY + 25 + Math.min(2, deathLines.size()) * 10;
+        countdownHeading = ClientState.hadRespawnCountdown();
+        listTop = headingY + ((!status.waiting || countdownHeading) ? 14 : 3);
+        listContentHeight = Math.max(0, targets.size() * rowHeight - (status.showTeammateDimensions ? 0 : 4));
+        errorY = leaveY - 4 - Math.min(2, errorLines.size()) * 10;
+
+        boolean worldSpawn = offersWorldSpawn(status);
+        boolean destinations = status.hasPersonalSpawn || status.hasColony;
+        int destinationHeight = (destinations ? DESTINATION_HEIGHT : 0)
+                + (worldSpawn ? DESTINATION_HEIGHT + (destinations ? DESTINATION_GAP : 0) : 0);
+        int lastDestinationY = errorY - DESTINATION_GAP - destinationHeight;
+        int listEndY = Math.min(listTop + listContentHeight, lastDestinationY - DESTINATION_GAP);
+        listBottom = Math.max(listTop, listEndY);
+        int destinationY = listBottom + (targets.isEmpty() ? 0 : DESTINATION_GAP);
+        int leftWidth = (panelWidth - BUTTON_GAP) / 2;
+        int rightX = panelLeft + leftWidth + BUTTON_GAP;
+        int rightWidth = panelWidth - leftWidth - BUTTON_GAP;
+        if (status.hasPersonalSpawn) {
+            addButton(new GuiButton(SPAWN, panelLeft, destinationY, status.hasColony ? leftWidth : panelWidth,
+                    DESTINATION_HEIGHT, text("spawnpoint", "Spawnpoint")));
+        }
+        if (status.hasColony) {
+            addButton(new GuiButton(COLONY, status.hasPersonalSpawn ? rightX : panelLeft, destinationY,
+                    status.hasPersonalSpawn ? rightWidth : panelWidth, DESTINATION_HEIGHT, text("colony", "World Colony")));
+        }
+        if (worldSpawn) {
+            int y = destinationY + (destinations ? DESTINATION_HEIGHT + DESTINATION_GAP : 0);
+            addButton(new GuiButton(WORLD_SPAWN, panelLeft, y, panelWidth, DESTINATION_HEIGHT,
+                    text("world_spawn", "World Spawn")));
+        }
         if (status.deathMinigamesEnabled) {
-            int gameButtonWidth = (panelWidth - 6) / 2;
-            addButton(new GuiButton(MINIGAMES, panelLeft, leaveY, gameButtonWidth, 20,
+            addButton(new GuiButton(MINIGAMES, panelLeft, leaveY, leftWidth, 20,
                     gamesOpen ? text("hide_games", "Hide games") : text("show_games", "Minigames")));
-            addButton(new GuiButton(LEAVE, panelLeft + gameButtonWidth + 6, leaveY,
-                    panelWidth - gameButtonWidth - 6, 20, text("leave", "Leave Game")));
+            addButton(new GuiButton(LEAVE, rightX, leaveY, rightWidth, 20, text("leave", "Leave Game")));
         } else {
             addButton(new GuiButton(LEAVE, panelLeft, leaveY, panelWidth, 20, text("leave", "Leave Game")));
         }
-        if (!status.groupWipe) {
+        if (!targets.isEmpty()) {
             int rowWidth = panelWidth;
-            if (status.teammates.size() * rowHeight - 4 > listBottom - listTop) {
+            if (listContentHeight > listBottom - listTop) {
                 rowWidth -= SCROLLBAR_WIDTH + SCROLLBAR_GAP;
             }
-            for (int index = 0; index < status.teammates.size(); index++) {
-                StatusMessage.Teammate teammate = status.teammates.get(index);
+            for (int index = 0; index < targets.size(); index++) {
+                StatusMessage.Teammate teammate = targets.get(index);
                 String label = fontRenderer.trimStringToWidth(teammate.name, rowWidth - 28);
                 String dimension = status.showTeammateDimensions
                         ? fontRenderer.trimStringToWidth(dimensionName(teammate.dimension), rowWidth - 4) : "";
-                roster.add(new TeammateButton(FIRST_TEAMMATE + index, panelLeft, rowWidth, label,
-                        teammate.id, listTop, listBottom, dimension));
+                roster.add(new TeammateButton(FIRST_TARGET + index, panelLeft, rowWidth, label,
+                        teammate.id, teammate.namedTeammate, listTop, listBottom, dimension));
                 if (teammate.id.equals(topPlayer)) {
                     scrollOffset = index * rowHeight + Math.min(offsetWithinRow, rowHeight - 1);
                 }
@@ -177,8 +214,15 @@ public final class ReinforcementDeathScreen extends GuiScreen {
         layoutVisibleRows();
     }
 
+
+    private static boolean offersWorldSpawn(StatusMessage status) {
+        return status.waiting && !status.hasPersonalSpawn && status.teammates.isEmpty();
+    }
+
     private boolean rosterLayoutChanged(StatusMessage status) {
-        if (layoutStatus == null || layoutStatus.groupWipe != status.groupWipe
+        if (layoutStatus == null || layoutStatus.waiting != status.waiting
+                || countdownHeading != ClientState.hadRespawnCountdown()
+                || layoutStatus.hasPersonalSpawn != status.hasPersonalSpawn || layoutStatus.hasColony != status.hasColony
                 || layoutStatus.deathMinigamesEnabled != status.deathMinigamesEnabled
                 || layoutStatus.showTeammateDimensions != status.showTeammateDimensions
                 || !layoutStatus.error.equals(status.error)
@@ -187,7 +231,7 @@ public final class ReinforcementDeathScreen extends GuiScreen {
             StatusMessage.Teammate before = layoutStatus.teammates.get(i);
             StatusMessage.Teammate after = status.teammates.get(i);
             if (!before.id.equals(after.id) || !before.name.equals(after.name)
-                    || before.dimension != after.dimension) return true;
+                    || before.dimension != after.dimension || before.namedTeammate != after.namedTeammate) return true;
         }
         return false;
     }
@@ -207,15 +251,21 @@ public final class ReinforcementDeathScreen extends GuiScreen {
 
     private void updateButtonStates() {
         StatusMessage status = ClientState.getStatus();
-        boolean canRespawn = status.waiting && ClientState.getRemainingTicks() == 0
-                && !requestPending;
+        boolean canSelect = status.waiting && !requestPending;
+        boolean publicReady = ClientState.getRemainingTicks() == 0;
         for (GuiButton button : buttonList) {
             if (button.id == LEAVE) {
                 button.enabled = ticksOpen >= 20;
             } else if (button.id == MINIGAMES) {
-                button.enabled = status.waiting && !status.groupWipe;
+                button.enabled = status.waiting;
+            } else if (button.id == SPAWN) {
+                button.enabled = canSelect && status.hasPersonalSpawn;
+            } else if (button.id == COLONY) {
+                button.enabled = canSelect && status.hasColony;
+            } else if (button.id == WORLD_SPAWN) {
+                button.enabled = canSelect && offersWorldSpawn(status);
             } else if (button instanceof TeammateButton) {
-                button.enabled = canRespawn;
+                button.enabled = canSelect && (publicReady || ((TeammateButton) button).namedTeammate);
             }
         }
     }
@@ -274,18 +324,24 @@ public final class ReinforcementDeathScreen extends GuiScreen {
             GuiYesNo confirmation = new LeaveConfirmation(this);
             mc.displayGuiScreen(confirmation);
             confirmation.setButtonDelay(20);
-        } else if (button instanceof TeammateButton) {
-            if (mc.getConnection() != null) {
-                requestPending = true;
-                PlayerReinforcements.NETWORK.sendToServer(new RequestRespawnMessage(((TeammateButton) button).playerId));
-                updateButtonStates();
-            }
+        } else if (button.id == COLONY) {
+            sendRespawn(RequestRespawnMessage.atColony());
+        } else if (button.id == SPAWN || button.id == WORLD_SPAWN || button instanceof TeammateButton) {
+            UUID target = button instanceof TeammateButton ? ((TeammateButton) button).playerId : null;
+            sendRespawn(new RequestRespawnMessage(target));
         }
+    }
+
+    private void sendRespawn(RequestRespawnMessage message) {
+        if (mc.getConnection() == null) return;
+        requestPending = true;
+        PlayerReinforcements.NETWORK.sendToServer(message);
+        updateButtonStates();
     }
 
     private int maxScroll() {
         if (roster.isEmpty() || listBottom <= listTop) return 0;
-        return Math.max(0, roster.size() * rowHeight - 4 - (listBottom - listTop));
+        return Math.max(0, listContentHeight - (listBottom - listTop));
     }
 
     private void scrollBy(int pixels) {
@@ -340,6 +396,12 @@ public final class ReinforcementDeathScreen extends GuiScreen {
     protected void keyTyped(char typedChar, int keyCode) {
         if (keyCode == Keyboard.KEY_ESCAPE) {
             mc.displayGuiScreen(new RespawnPauseMenu(this));
+            return;
+        }
+        if (typedChar == '/') {
+            if (ClientState.getStatus().waiting && mc.getConnection() != null) {
+                PlayerReinforcements.NETWORK.sendToServer(new RequestSkipTimeMessage());
+            }
             return;
         }
         if (showsGames() && minigame.keyTyped(typedChar, keyCode)) return;
@@ -408,6 +470,7 @@ public final class ReinforcementDeathScreen extends GuiScreen {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        updateButtonStates();
         drawGradientRect(0, 0, width, height, 1615855616, -1602211792);
         GlStateManager.pushMatrix();
         int center = panelLeft + panelWidth / 2;
@@ -422,13 +485,12 @@ public final class ReinforcementDeathScreen extends GuiScreen {
 
         StatusMessage status = ClientState.getStatus();
         int remainingTicks = ClientState.getRemainingTicks();
-        String cooldown;
-        int color = 0xFFFF55;
+        String heading = null;
+        int headingColor = 0xFFFFFF;
         if (!status.waiting) {
-            cooldown = text("synchronizing", "Waiting for server...");
-            color = 0xCCCCCC;
-        } else if (requestPending || (status.groupWipe && remainingTicks == 0)) {
-            cooldown = text("requesting", "Respawning...");
+            heading = text("synchronizing", "Waiting for server...");
+        } else if (requestPending) {
+            heading = text("requesting", "Respawning...");
         } else if (remainingTicks > 0) {
             long seconds = (remainingTicks + 19L) / 20;
             if (seconds != countdownSeconds) {
@@ -436,31 +498,17 @@ public final class ReinforcementDeathScreen extends GuiScreen {
                 countdownText = text("cooldown", "Respawn in %s",
                         String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
             }
-            cooldown = countdownText;
-        } else {
-            cooldown = text("ready", "Ready to respawn");
-            color = 0x55FF55;
+            heading = countdownText;
+            headingColor = 0xFFFF55;
+        } else if (countdownHeading) {
+            heading = text("ready", "Ready to Respawn");
+            headingColor = 0x55FF55;
         }
-        GlStateManager.pushMatrix();
-        float timerScale = Math.min(1.5F, (panelWidth - 4.0F) / Math.max(1, fontRenderer.getStringWidth(cooldown)));
-        GlStateManager.translate(center, titleY + 45, 0);
-        GlStateManager.scale(timerScale, timerScale, 1);
-        drawCenteredString(fontRenderer, cooldown, 0, 0, color);
-        GlStateManager.popMatrix();
+        if (heading != null) drawCenteredString(fontRenderer, heading, center, headingY, headingColor);
 
-        if (roster.isEmpty()) {
-            if (status.waiting) {
-                drawCenteredString(fontRenderer, text("no_teammates", "No living teammates"), center, listTop + 5, 0xFFFFFF);
-                drawCenteredString(fontRenderer, text("group_wait", "Respawning together"), center, listTop + 20, 0xCCCCCC);
-            }
-        } else {
-            String heading = text("teammates", "Choose player to spawn on");
-            drawCenteredString(fontRenderer, fontRenderer.trimStringToWidth(heading, panelWidth),
-                    center, listTop - 15, 0xFFFFFF);
-            drawRoster(mouseX, mouseY, partialTicks);
-        }
+        if (!roster.isEmpty()) drawRoster(mouseX, mouseY, partialTicks);
         for (int line = 0; line < Math.min(2, errorLines.size()); line++) {
-            drawCenteredString(fontRenderer, errorLines.get(line), center, actionY - 24 + line * 10, 0xFF5555);
+            drawCenteredString(fontRenderer, errorLines.get(line), center, errorY + line * 10, 0xFF5555);
         }
         for (GuiButton button : buttonList) {
             if (!(button instanceof TeammateButton)) button.drawButton(mc, mouseX, mouseY, partialTicks);

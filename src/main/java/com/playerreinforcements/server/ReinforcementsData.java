@@ -15,6 +15,8 @@ public final class ReinforcementsData extends WorldSavedData {
     private static final String NAME = "playerreinforcements_waiting";
     public RespawnQueue queue = new RespawnQueue();
     public final MinigameHighScores highScores = new MinigameHighScores();
+    final RespawnWhitelist whitelist = new RespawnWhitelist();
+    WorldColony colony;
     private final Set<UUID> joinedPlayers = new LinkedHashSet<>();
 
     public ReinforcementsData() { super(NAME); }
@@ -34,6 +36,11 @@ public final class ReinforcementsData extends WorldSavedData {
         if (!joinedPlayers.add(Objects.requireNonNull(player, "player"))) return false;
         markDirty();
         return true;
+    }
+
+    void setColony(WorldColony colony) {
+        this.colony = colony;
+        markDirty();
     }
 
     /** Seed old worlds from vanilla saves before any new login can create a player file. */
@@ -57,6 +64,8 @@ public final class ReinforcementsData extends WorldSavedData {
             if (entry.hasUniqueId("Player")) joinedPlayers.add(entry.getUniqueId("Player"));
         }
         highScores.readFromNBT(tag.getTagList("MinigameHighScores", 10));
+        whitelist.read(tag);
+        colony = WorldColony.read(tag.getCompoundTag("WorldColony"));
         NBTTagList entries = tag.getTagList("Waiting", 10);
         for (int i = 0; i < entries.tagCount(); i++) {
             NBTTagCompound entry = entries.getCompoundTagAt(i);
@@ -76,6 +85,13 @@ public final class ReinforcementsData extends WorldSavedData {
         }
         tag.setTag("JoinedPlayers", joined);
         tag.setTag("MinigameHighScores", highScores.writeToNBT());
+        tag.setTag("RespawnWhitelist", whitelist.write());
+        tag.removeTag("Teams");
+        if (colony == null) {
+            tag.removeTag("WorldColony");
+        } else {
+            tag.setTag("WorldColony", colony.write());
+        }
         NBTTagList entries = new NBTTagList();
         for (Map.Entry<UUID, Long> pending : queue.snapshot().entrySet()) {
             NBTTagCompound entry = new NBTTagCompound();

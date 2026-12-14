@@ -5,6 +5,7 @@ import com.playerreinforcements.network.ReinforcementNetwork;
 import com.playerreinforcements.proxy.CommonProxy;
 import com.playerreinforcements.server.ReinforcementManager;
 import com.playerreinforcements.server.RespawnPacketGuard;
+import com.playerreinforcements.server.ReinforcementsCommand;
 import com.playerreinforcements.server.TestDummyManager;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
@@ -20,7 +21,7 @@ import org.apache.logging.log4j.Logger;
         acceptedMinecraftVersions = "[1.12.2]", dependencies = "required-after:forge@[14.23.5.2860,)")
 public final class PlayerReinforcements {
     public static final String MODID = "playerreinforcements";
-    public static final String VERSION = "1.0.2";
+    public static final String VERSION = "1.0.3";
     public static final SimpleNetworkWrapper NETWORK = NetworkRegistry.INSTANCE.newSimpleChannel(MODID);
 
     @SidedProxy(clientSide = "com.playerreinforcements.proxy.ClientProxy",
@@ -45,6 +46,7 @@ public final class PlayerReinforcements {
             throw new IllegalStateException("error - not implemented yet: hardcore worlds");
         }
         ReinforcementManager.INSTANCE.start(event.getServer());
+        event.registerServerCommand(new ReinforcementsCommand());
     }
 
     @Mod.EventHandler

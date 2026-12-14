@@ -11,6 +11,28 @@ import static org.junit.Assert.*;
 
 public class NetworkMessageTest {
     @Test
+    public void whitelistStateCarriesGrantsAndCompletions() {
+        UUID guest = new UUID(3L, 9L);
+        WhitelistStateMessage original = new WhitelistStateMessage(true);
+        original.grants.add(new WhitelistStateMessage.Entry(guest, "Guest", false));
+        original.candidates.add("PRDummy-1");
+        ByteBuf bytes = Unpooled.buffer();
+        try {
+            original.toBytes(bytes);
+            WhitelistStateMessage decoded = new WhitelistStateMessage();
+            decoded.fromBytes(bytes);
+            assertEquals(0, bytes.readableBytes());
+            assertTrue(decoded.clearInput);
+            assertEquals(guest, decoded.grants.get(0).id);
+            assertEquals("Guest", decoded.grants.get(0).name);
+            assertFalse(decoded.grants.get(0).online);
+            assertEquals(original.candidates, decoded.candidates);
+        } finally {
+            bytes.release();
+        }
+    }
+
+    @Test
     public void respawnRequestPreservesBothUuidHalves() {
         UUID target = new UUID(0x1122334455667788L, 0x8877665544332211L);
         RequestRespawnMessage decoded = roundTrip(new RequestRespawnMessage(target));
@@ -18,8 +40,34 @@ public class NetworkMessageTest {
     }
 
     @Test
-    public void absentTargetRemainsAbsent() {
-        assertNull(roundTrip(new RequestRespawnMessage(null)).getTarget());
+    public void absentTargetRequestsNormalSpawn() {
+        RequestRespawnMessage decoded = roundTrip(new RequestRespawnMessage(null));
+        assertNull(decoded.getTarget());
+        assertFalse(decoded.isColony());
+    }
+
+    @Test
+    public void colonyRequestIsDistinctFromNormalSpawn() {
+        RequestRespawnMessage decoded = roundTrip(RequestRespawnMessage.atColony());
+        assertNull(decoded.getTarget());
+        assertTrue(decoded.isColony());
+    }
+
+    @Test
+    public void statusDistinguishesPersonalSpawnColonyPublicPlayersAndTeammates() {
+        UUID teammate = new UUID(6L, 7L);
+        UUID publicPlayer = new UUID(8L, 9L);
+        StatusMessage decoded = roundTrip(new StatusMessage(true, 42, false, Arrays.asList(
+                new StatusMessage.Teammate(teammate, "Team", -1, true),
+                new StatusMessage.Teammate(publicPlayer, "Public", 0, false)),
+                "", true, true, false, true, true));
+        assertTrue(decoded.hasPersonalSpawn);
+        assertTrue(decoded.hasColony);
+        assertEquals(42, decoded.remainingTicks);
+        assertEquals(teammate, decoded.teammates.get(0).id);
+        assertTrue(decoded.teammates.get(0).namedTeammate);
+        assertEquals(publicPlayer, decoded.teammates.get(1).id);
+        assertFalse(decoded.teammates.get(1).namedTeammate);
     }
 
     @Test
@@ -183,6 +231,8 @@ public class NetworkMessageTest {
     private static void writeHeader(ByteBuf buf, int count) {
         buf.writeBoolean(true);
         buf.writeInt(2400);
+        buf.writeBoolean(false);
+        buf.writeBoolean(false);
         buf.writeBoolean(false);
         buf.writeBoolean(false);
         buf.writeBoolean(false);

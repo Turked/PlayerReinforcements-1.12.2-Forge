@@ -18,10 +18,12 @@ public final class ReinforcementsConfig {
         boolean spectate = config.getBoolean("enableSpectate", "general", false, "Not implemented yet. Default: false.");
         boolean stratagems = config.getBoolean("enableStratagems", "general", false, "Not implemented yet. Default: false.");
         boolean timer = config.getBoolean("enableRespawnTimer", "general", true, "Default: true. Other values are not implemented yet.");
-        boolean spawnpoint = config.getBoolean("enableRespawningOnSpawnpoint", "general", false,
-                "Reserved for a death-screen spawnpoint button. Usable personal spawnpoints already respawn automatically. Default: false.");
+        // Older installs may still have the reserved setting. Spawn choice is now part of the death screen.
+        if (config.hasKey("general", "enableRespawningOnSpawnpoint")) {
+            config.getCategory("general").remove("enableRespawningOnSpawnpoint");
+        }
         boolean dimensions = config.getBoolean("showTeammateDimensions", "general", false,
-                "Show teammate dimensions on the death screen. Server-controlled; default: false.");
+                "Show respawn target dimensions on the death screen. Server-controlled; default: false.");
         boolean dummies = config.getBoolean("testDummies", "general", false,
                 "Test dummies: spawn three attackable fake players for solo testing: stationary, follower, and random runner. Default: false. Restart the server after changing.");
         boolean minigames = config.getBoolean("enableDeathMinigames", "general", true,
@@ -34,7 +36,7 @@ public final class ReinforcementsConfig {
         if (config.hasChanged()) {
             config.save();
         }
-        validate(spectate, stratagems, timer, spawnpoint, mode, duration, unit);
+        validate(spectate, stratagems, timer, mode, duration, unit);
         showTeammateDimensions = dimensions;
         testDummies = dummies;
         enableDeathMinigames = minigames;
@@ -57,12 +59,11 @@ public final class ReinforcementsConfig {
         return minigameReducesRespawnTimer;
     }
 
-    public static void validate(boolean spectate, boolean stratagems, boolean timer, boolean spawnpoint,
+    public static void validate(boolean spectate, boolean stratagems, boolean timer,
                                 String mode, int duration, String unit) {
         requireDefault(!spectate, "enableSpectate");
         requireDefault(!stratagems, "enableStratagems");
         requireDefault(timer, "enableRespawnTimer");
-        requireDefault(!spawnpoint, "enableRespawningOnSpawnpoint");
         requireDefault("GROUP_RESPAWN".equals(mode), "respawnMode");
         requireDefault(duration == 2, "respawnCooldown");
         requireDefault("MINUTES".equals(unit), "respawnCooldownUnit");

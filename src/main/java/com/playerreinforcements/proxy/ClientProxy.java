@@ -2,6 +2,8 @@ package com.playerreinforcements.proxy;
 
 import com.playerreinforcements.client.ClientEvents;
 import com.playerreinforcements.client.ClientState;
+import com.playerreinforcements.client.WhitelistScreen;
+import com.playerreinforcements.network.WhitelistStateMessage;
 import com.playerreinforcements.network.StatusMessage;
 import com.playerreinforcements.network.MinigameScoresMessage;
 import com.playerreinforcements.network.MinigameStateMessage;
@@ -11,6 +13,11 @@ public final class ClientProxy extends CommonProxy {
     @Override
     public void init() {
         MinecraftForge.EVENT_BUS.register(new ClientEvents());
+    }
+
+    @Override
+    public void receiveWhitelist(WhitelistStateMessage message) {
+        WhitelistScreen.receive(message);
     }
 
     @Override

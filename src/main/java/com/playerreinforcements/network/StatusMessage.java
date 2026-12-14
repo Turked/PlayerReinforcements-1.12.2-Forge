@@ -19,6 +19,8 @@ public final class StatusMessage implements IMessage {
     public boolean showTeammateDimensions;
     public boolean deathMinigamesEnabled;
     public boolean minigameReducesRespawnTimer;
+    public boolean hasPersonalSpawn;
+    public boolean hasColony;
     public List<Teammate> teammates = Collections.emptyList();
     public String error = "";
 
@@ -36,7 +38,16 @@ public final class StatusMessage implements IMessage {
 
     public StatusMessage(boolean waiting, int remainingTicks, boolean groupWipe, List<Teammate> teammates, String error,
                          boolean showTeammateDimensions, boolean deathMinigamesEnabled, boolean minigameReducesRespawnTimer) {
+        this(waiting, remainingTicks, groupWipe, teammates, error, showTeammateDimensions, deathMinigamesEnabled,
+                minigameReducesRespawnTimer, false, false);
+    }
+
+    public StatusMessage(boolean waiting, int remainingTicks, boolean groupWipe, List<Teammate> teammates, String error,
+                         boolean showTeammateDimensions, boolean deathMinigamesEnabled, boolean minigameReducesRespawnTimer,
+                         boolean hasPersonalSpawn, boolean hasColony) {
         this.waiting = waiting;
+        this.hasPersonalSpawn = hasPersonalSpawn;
+        this.hasColony = hasColony;
         this.remainingTicks = Math.max(0, remainingTicks);
         this.groupWipe = groupWipe;
         this.showTeammateDimensions = showTeammateDimensions;
@@ -54,6 +65,8 @@ public final class StatusMessage implements IMessage {
         showTeammateDimensions = buf.readBoolean();
         deathMinigamesEnabled = buf.readBoolean();
         minigameReducesRespawnTimer = buf.readBoolean();
+        hasPersonalSpawn = buf.readBoolean();
+        hasColony = buf.readBoolean();
         int count = buf.readInt();
         if (count < 0 || count > MAX_TEAMMATES) {
             throw new IllegalArgumentException("Invalid reinforcement teammate count");
@@ -65,7 +78,8 @@ public final class StatusMessage implements IMessage {
             if (name.length() > 64) {
                 throw new IllegalArgumentException("Invalid reinforcement teammate name");
             }
-            decoded.add(new Teammate(id, name, showTeammateDimensions ? buf.readInt() : 0));
+            int dimension = showTeammateDimensions ? buf.readInt() : 0;
+            decoded.add(new Teammate(id, name, dimension, buf.readBoolean()));
         }
         teammates = Collections.unmodifiableList(decoded);
         error = ByteBufUtils.readUTF8String(buf);
@@ -82,6 +96,8 @@ public final class StatusMessage implements IMessage {
         buf.writeBoolean(showTeammateDimensions);
         buf.writeBoolean(deathMinigamesEnabled);
         buf.writeBoolean(minigameReducesRespawnTimer);
+        buf.writeBoolean(hasPersonalSpawn);
+        buf.writeBoolean(hasColony);
         int count = Math.min(MAX_TEAMMATES, teammates.size());
         buf.writeInt(count);
         for (int i = 0; i < count; i++) {
@@ -92,6 +108,7 @@ public final class StatusMessage implements IMessage {
             if (showTeammateDimensions) {
                 buf.writeInt(teammate.dimension);
             }
+            buf.writeBoolean(teammate.namedTeammate);
         }
         ByteBufUtils.writeUTF8String(buf, error);
     }
@@ -100,8 +117,14 @@ public final class StatusMessage implements IMessage {
         public final UUID id;
         public final String name;
         public final int dimension;
+        public final boolean namedTeammate;
 
         public Teammate(UUID id, String name, int dimension) {
+            this(id, name, dimension, false);
+        }
+
+        public Teammate(UUID id, String name, int dimension, boolean namedTeammate) {
+            this.namedTeammate = namedTeammate;
             this.id = id;
             this.name = name;
             this.dimension = dimension;
